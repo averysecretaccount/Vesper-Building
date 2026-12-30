@@ -9,86 +9,70 @@ permissions:
 jobs:
   build-vesper-windows:
     name: Build Vesper 0.0.0.1
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 180
 
     steps:
-      - name: Checkout Vesper config repo (for root icon.png)
+      - name: Checkout Vesper repo (for root icon.png)
         uses: actions/checkout@v4
         with:
           path: repo-config
 
-      - name: Verify root icon.png exists
+      - name: Verify root icon.png
         shell: pwsh
         run: |
-          $iconPath = Join-Path $env:GITHUB_WORKSPACE "repo-config\icon.png"
-          if (-not (Test-Path $iconPath)) {
-            Write-Error "icon.png not found at the root of the repository."
+          $icon = Join-Path $env:GITHUB_WORKSPACE "repo-config\icon.png"
+          if (-not (Test-Path $icon)) {
+            Write-Error "Missing icon.png at the root of your repository."
             exit 1
           }
-          Copy-Item $iconPath (Join-Path $env:GITHUB_WORKSPACE "icon.png") -Force
+          Copy-Item $icon (Join-Path $env:GITHUB_WORKSPACE "icon.png") -Force
 
       - name: Install ImageMagick and Inno Setup
         shell: pwsh
         run: |
-          winget install --id ImageMagick.ImageMagick -e --silent --accept-package-agreements --accept-source-agreements
-          winget install --id JRSoftware.InnoSetup -e --silent --accept-package-agreements --accept-source-agreements
+          choco install imagemagick innosetup -y --no-progress
 
-      - name: Git clone obs-studio (recursive)
+      - name: Clone obs-studio (recursive)
         shell: pwsh
         run: |
           git clone --recursive --depth 1 https://github.com/obsproject/obs-studio.git "$env:GITHUB_WORKSPACE\obs-src"
 
-      - name: Apply Vesper branding, icon.png, single theme, and 0.0.0.1 title
+      - name: Apply Vesper 0.0.0.1 branding, icon.png, and single theme
         shell: pwsh
         run: |
           $src = Join-Path $env:GITHUB_WORKSPACE "obs-src"
           $iconPng = Join-Path $env:GITHUB_WORKSPACE "icon.png"
-          $magick = Get-Command magick -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
-          if (-not $magick) { $magick = "C:\Program Files\ImageMagick-7.1.1-Q16-HDRI\magick.exe" }
-
-          # 1. Generate multi-size Windows .ico and PNGs from root icon.png
           $iconIco = Join-Path $env:GITHUB_WORKSPACE "vesper.ico"
-          & $magick $iconPng -define icon:auto-resize=256,128,64,48,32,16 $iconIco
-          & $magick $iconPng -resize 256x256 (Join-Path $env:GITHUB_WORKSPACE "vesper-256.png")
+          $icon256 = Join-Path $env:GITHUB_WORKSPACE "vesper-256.png"
 
+          # Generate .ico and 256px .png from root icon.png
+          magick $iconPng -define icon:auto-resize=256,128,64,48,32,16 $iconIco
+          magick $iconPng -resize 256x256 $icon256
+
+          # Replace OBS icons
           Get-ChildItem -Path $src -Recurse -Include "*obs*.ico" | ForEach-Object {
             Copy-Item $iconIco $_.FullName -Force
           }
           Get-ChildItem -Path (Join-Path $src "UI") -Recurse -Include "*obs*.png" | ForEach-Object {
-            Copy-Item (Join-Path $env:GITHUB_WORKSPACE "vesper-256.png") $_.FullName -Force
+            Copy-Item $icon256 $_.FullName -Force
           }
 
-          # 2. Set app/window title to "Vesper 0.0.0.1" and version to 0.0.0.1
-          $cmakeLists = Join-Path $src "CMakeLists.txt"
-          if (Test-Path $cmakeLists) {
-            (Get-Content $cmakeLists -Raw) `
+          # Set version & window titles to Vesper 0.0.0.1
+          $rootCmake = Join-Path $src "CMakeLists.txt"
+          if (Test-Path $rootCmake) {
+            (Get-Content $rootCmake -Raw) `
               -replace 'project\(obs-studio VERSION [^\)]+\)', 'project(vesper VERSION 0.0.0.1)' |
-              Set-Content $cmakeLists -NoNewline
+              Set-Content $rootCmake -NoNewline
           }
 
           Get-ChildItem -Path (Join-Path $src "UI") -Recurse -Include "*.cpp","*.h","*.rc" | ForEach-Object {
-            $content = Get-Content $_.FullName -Raw
-            $updated = $content `
-              -replace 'OBS Studio', 'Vesper 0.0.0.1' `
-              -replace 'obs-studio', 'vesper'
-            if ($updated -ne $content) {
-              Set-Content $_.FullName $updated -NoNewline
-            }
+            $txt = Get-Content $_.FullName -Raw
+            $new = $txt -replace 'OBS Studio', 'Vesper 0.0.0.1' -replace 'obs-studio', 'vesper'
+            if ($new -ne $txt) { Set-Content $_.FullName $new -NoNewline }
           }
 
-          # 3. Rename internal OBS CMake targets/DLL output names to vesper
-          Get-ChildItem -Path $src -Recurse -Filter "CMakeLists.txt" | ForEach-Object {
-            $content = Get-Content $_.FullName -Raw
-            $updated = $content `
-              -replace 'OUTPUT_NAME\s+"?obs(-?[a-zA-Z0-9_-]*)"?', 'OUTPUT_NAME "vesper$1"' `
-              -replace 'set_target_properties\(libobs\s+PROPERTIES', 'set_target_properties(libobs PROPERTIES OUTPUT_NAME "vesper" #'
-            if ($updated -ne $content) {
-              Set-Content $_.FullName $updated -NoNewline
-            }
-          }
-
-          # 4. Remove all existing themes and keep ONLY Vesper
+          # Remove all bundled themes and keep ONLY Vesper
           $themesDir = Join-Path $src "UI\data\themes"
           if (Test-Path $themesDir) {
             Get-ChildItem -Path $themesDir -Force | Remove-Item -Recurse -Force
@@ -100,64 +84,134 @@ jobs:
           @OBSThemeMeta {
               name: 'Vesper';
               id: 'com.vesper.theme.obsidian_violet';
-              extends: 'com.obsproject.Yami';
               author: 'ArhamStudios';
               dark: 'true';
           }
 
           @OBSThemeVars {
+              /* Deep Charcoal / Obsidian */
               --bg_window: #0d0d10;
               --bg_base: #121216;
               --bg_surface: #18181f;
               --bg_preview: #09090b;
               --border_color: #262632;
+
+              /* Muted Violet */
               --primary: #7c6ca8;
               --primary_light: #9384bd;
               --primary_dark: #5e5082;
+
+              /* Text */
               --text: #e2e2ea;
               --text_muted: #8b8b9e;
               --text_disabled: #555566;
+
+              /* Controls */
               --button_bg: #1f1f29;
               --button_bg_hover: #2a2a38;
               --button_bg_down: #7c6ca8;
               --input_bg: #0f0f14;
               --input_bg_focus: #16161d;
           }
+
+          QMainWindow, QDialog, QWidget {
+              background-color: var(--bg_base);
+              color: var(--text);
+          }
+
+          QMenuBar, QMenu {
+              background-color: var(--bg_window);
+              color: var(--text);
+              border: 1px solid var(--border_color);
+          }
+
+          QMenu::item:selected {
+              background-color: var(--primary);
+              color: #ffffff;
+          }
+
+          QPushButton {
+              background-color: var(--button_bg);
+              border: 1px solid var(--border_color);
+              border-radius: 5px;
+              padding: 5px 12px;
+              color: var(--text);
+          }
+
+          QPushButton:hover {
+              background-color: var(--button_bg_hover);
+              border-color: var(--primary);
+          }
+
+          QPushButton:pressed, QPushButton:checked {
+              background-color: var(--primary);
+              border-color: var(--primary_light);
+              color: #ffffff;
+          }
+
+          QDockWidget::title {
+              background-color: var(--bg_surface);
+              border-bottom: 1px solid var(--border_color);
+              padding: 5px 8px;
+          }
+
+          QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox, QDoubleSpinBox {
+              background-color: var(--input_bg);
+              border: 1px solid var(--border_color);
+              border-radius: 4px;
+              padding: 3px 6px;
+              color: var(--text);
+          }
+
+          QLineEdit:focus, QComboBox:focus, QSpinBox:focus {
+              border-color: var(--primary_light);
+              background-color: var(--input_bg_focus);
+          }
+
+          QListWidget, QTreeView, QTableView {
+              background-color: var(--bg_window);
+              border: 1px solid var(--border_color);
+              selection-background-color: var(--primary_dark);
+              selection-color: #ffffff;
+          }
           '@
           Set-Content (Join-Path $themesDir "Vesper.obt") $vesperTheme -Encoding UTF8
 
-      - name: Configure and build Vesper (Windows x64)
+      - name: Configure and build Vesper (using OBS Windows preset)
         shell: pwsh
         env:
           CI: "true"
         run: |
           $src = Join-Path $env:GITHUB_WORKSPACE "obs-src"
-          $buildDir = Join-Path $env:GITHUB_WORKSPACE "build-vesper"
-          $stageDir = Join-Path $env:GITHUB_WORKSPACE "vesper-stage"
+          $stage = Join-Path $env:GITHUB_WORKSPACE "vesper-stage"
 
-          cmake -S $src -B $buildDir -G "Visual Studio 17 2022" -A x64 `
-            -DENABLE_BROWSER=OFF `
-            -DENABLE_AJA=OFF `
-            -DENABLE_WEBRTC=OFF `
-            -DENABLE_VLC=OFF `
-            -DBUILD_TESTS=OFF
-
-          cmake --build $buildDir --config Release --parallel
-          cmake --install $buildDir --config Release --prefix $stageDir
-
-          # Rename main executable and core DLL if still named obs64.exe / obs.dll
-          $binDir = Join-Path $stageDir "bin\64bit"
-          if (Test-Path (Join-Path $binDir "obs64.exe")) {
-            Rename-Item (Join-Path $binDir "obs64.exe") "Vesper.exe" -Force
-          }
-          if (Test-Path (Join-Path $binDir "obs.dll")) {
-            Rename-Item (Join-Path $binDir "obs.dll") "vesper.dll" -Force
+          # Use OBS's official Windows build script if present so prebuilt deps (Qt6/FFmpeg) download automatically
+          $buildScript = Join-Path $src ".github\scripts\Build-Windows.ps1"
+          if (Test-Path $buildScript) {
+            Push-Location $src
+            & $buildScript -Target x64 -Configuration Release
+            Pop-Location
+            $outBuild = Join-Path $src "release\Release"
+            if (Test-Path $outBuild) {
+              Copy-Item $outBuild $stage -Recurse -Force
+            }
+          } else {
+            cmake -S $src -B "$env:GITHUB_WORKSPACE\build-vesper" -G "Visual Studio 17 2022" -A x64 `
+              -DENABLE_BROWSER=OFF -DENABLE_AJA=OFF -DENABLE_WEBRTC=OFF -DENABLE_VLC=OFF -DBUILD_TESTS=OFF
+            cmake --build "$env:GITHUB_WORKSPACE\build-vesper" --config Release --parallel
+            cmake --install "$env:GITHUB_WORKSPACE\build-vesper" --config Release --prefix $stage
           }
 
-      - name: Build "Vesper Installer 0.0.0.1.exe" with Inno Setup
+          # Rename main executable to Vesper.exe
+          $exe = Get-ChildItem -Path $stage -Recurse -Filter "obs64.exe" | Select-Object -First 1
+          if ($exe) {
+            Rename-Item $exe.FullName "Vesper.exe" -Force
+          }
+
+      - name: Build "Vesper Installer 0.0.0.1.exe"
         shell: pwsh
         run: |
-          $stageDir = Join-Path $env:GITHUB_WORKSPACE "vesper-stage"
+          $stage = Join-Path $env:GITHUB_WORKSPACE "vesper-stage"
           $iconIco = Join-Path $env:GITHUB_WORKSPACE "vesper.ico"
           $outDir = Join-Path $env:GITHUB_WORKSPACE "installer-out"
           New-Item -ItemType Directory -Path $outDir -Force | Out-Null
@@ -180,7 +234,7 @@ jobs:
           UninstallDisplayName=Vesper 0.0.0.1
 
           [Files]
-          Source: "$stageDir\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+          Source: "$stage\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
           [Icons]
           Name: "{group}\Vesper 0.0.0.1"; Filename: "{app}\bin\64bit\Vesper.exe"; IconFilename: "$iconIco"
@@ -197,7 +251,7 @@ jobs:
           if (-not (Test-Path $iscc)) { $iscc = "ISCC.exe" }
           & $iscc $issPath
 
-      - name: Upload Vesper Installer 0.0.0.1 artifact
+      - name: Upload Vesper Installer 0.0.0.1
         uses: actions/upload-artifact@v4
         with:
           name: Vesper-Installer-0.0.0.1
