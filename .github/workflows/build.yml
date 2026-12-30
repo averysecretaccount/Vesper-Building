@@ -1,4 +1,4 @@
-name: Build Vesper 0.0.0.1 (Windows)
+name: Build Vesper 0.0.0.1 (Windows Latest)
 
 on:
   workflow_dispatch:
@@ -6,13 +6,23 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: vesper-windows-latest-build
+  cancel-in-progress: false
+
 jobs:
   build-vesper-windows:
     name: Build Vesper 0.0.0.1
-    runs-on: windows-2022
+    runs-on: windows-latest
     timeout-minutes: 180
 
     steps:
+      - name: Verify runner picked up job
+        shell: pwsh
+        run: |
+          Write-Host "Runner: $env:RUNNER_NAME ($env:RUNNER_OS / $env:RUNNER_ARCH)"
+          Get-ComputerInfo | Select-Object CsName, WindowsProductName, WindowsVersion, OsHardwareAbstractionLayer | Format-List
+
       - name: Checkout Vesper repo (for root icon.png)
         uses: actions/checkout@v4
         with:
@@ -46,11 +56,9 @@ jobs:
           $iconIco = Join-Path $env:GITHUB_WORKSPACE "vesper.ico"
           $icon256 = Join-Path $env:GITHUB_WORKSPACE "vesper-256.png"
 
-          # Generate .ico and 256px .png from root icon.png
           magick $iconPng -define icon:auto-resize=256,128,64,48,32,16 $iconIco
           magick $iconPng -resize 256x256 $icon256
 
-          # Replace OBS icons
           Get-ChildItem -Path $src -Recurse -Include "*obs*.ico" | ForEach-Object {
             Copy-Item $iconIco $_.FullName -Force
           }
@@ -58,7 +66,6 @@ jobs:
             Copy-Item $icon256 $_.FullName -Force
           }
 
-          # Set version & window titles to Vesper 0.0.0.1
           $rootCmake = Join-Path $src "CMakeLists.txt"
           if (Test-Path $rootCmake) {
             (Get-Content $rootCmake -Raw) `
@@ -72,7 +79,6 @@ jobs:
             if ($new -ne $txt) { Set-Content $_.FullName $new -NoNewline }
           }
 
-          # Remove all bundled themes and keep ONLY Vesper
           $themesDir = Join-Path $src "UI\data\themes"
           if (Test-Path $themesDir) {
             Get-ChildItem -Path $themesDir -Force | Remove-Item -Recurse -Force
@@ -89,95 +95,27 @@ jobs:
           }
 
           @OBSThemeVars {
-              /* Deep Charcoal / Obsidian */
               --bg_window: #0d0d10;
               --bg_base: #121216;
               --bg_surface: #18181f;
               --bg_preview: #09090b;
               --border_color: #262632;
-
-              /* Muted Violet */
               --primary: #7c6ca8;
               --primary_light: #9384bd;
               --primary_dark: #5e5082;
-
-              /* Text */
               --text: #e2e2ea;
               --text_muted: #8b8b9e;
               --text_disabled: #555566;
-
-              /* Controls */
               --button_bg: #1f1f29;
               --button_bg_hover: #2a2a38;
               --button_bg_down: #7c6ca8;
               --input_bg: #0f0f14;
               --input_bg_focus: #16161d;
           }
-
-          QMainWindow, QDialog, QWidget {
-              background-color: var(--bg_base);
-              color: var(--text);
-          }
-
-          QMenuBar, QMenu {
-              background-color: var(--bg_window);
-              color: var(--text);
-              border: 1px solid var(--border_color);
-          }
-
-          QMenu::item:selected {
-              background-color: var(--primary);
-              color: #ffffff;
-          }
-
-          QPushButton {
-              background-color: var(--button_bg);
-              border: 1px solid var(--border_color);
-              border-radius: 5px;
-              padding: 5px 12px;
-              color: var(--text);
-          }
-
-          QPushButton:hover {
-              background-color: var(--button_bg_hover);
-              border-color: var(--primary);
-          }
-
-          QPushButton:pressed, QPushButton:checked {
-              background-color: var(--primary);
-              border-color: var(--primary_light);
-              color: #ffffff;
-          }
-
-          QDockWidget::title {
-              background-color: var(--bg_surface);
-              border-bottom: 1px solid var(--border_color);
-              padding: 5px 8px;
-          }
-
-          QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox, QDoubleSpinBox {
-              background-color: var(--input_bg);
-              border: 1px solid var(--border_color);
-              border-radius: 4px;
-              padding: 3px 6px;
-              color: var(--text);
-          }
-
-          QLineEdit:focus, QComboBox:focus, QSpinBox:focus {
-              border-color: var(--primary_light);
-              background-color: var(--input_bg_focus);
-          }
-
-          QListWidget, QTreeView, QTableView {
-              background-color: var(--bg_window);
-              border: 1px solid var(--border_color);
-              selection-background-color: var(--primary_dark);
-              selection-color: #ffffff;
-          }
           '@
           Set-Content (Join-Path $themesDir "Vesper.obt") $vesperTheme -Encoding UTF8
 
-      - name: Configure and build Vesper (using OBS Windows preset)
+      - name: Configure and build Vesper (Windows x64)
         shell: pwsh
         env:
           CI: "true"
@@ -185,7 +123,6 @@ jobs:
           $src = Join-Path $env:GITHUB_WORKSPACE "obs-src"
           $stage = Join-Path $env:GITHUB_WORKSPACE "vesper-stage"
 
-          # Use OBS's official Windows build script if present so prebuilt deps (Qt6/FFmpeg) download automatically
           $buildScript = Join-Path $src ".github\scripts\Build-Windows.ps1"
           if (Test-Path $buildScript) {
             Push-Location $src
@@ -202,7 +139,6 @@ jobs:
             cmake --install "$env:GITHUB_WORKSPACE\build-vesper" --config Release --prefix $stage
           }
 
-          # Rename main executable to Vesper.exe
           $exe = Get-ChildItem -Path $stage -Recurse -Filter "obs64.exe" | Select-Object -First 1
           if ($exe) {
             Rename-Item $exe.FullName "Vesper.exe" -Force
