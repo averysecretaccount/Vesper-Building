@@ -77,6 +77,20 @@ jobs:
             Copy-Item $icon256 $_.FullName -Force
           }
 
+          # Sanitize any non-numeric VERSION values in CMake files (fixes e34d7ce-modified)
+          Get-ChildItem -Path $src -Recurse -Filter "CMakeLists.txt" -ErrorAction SilentlyContinue | ForEach-Object {
+            $txt = Get-Content $_.FullName -Raw
+            $new = [regex]::Replace(
+              $txt,
+              '(VERSION\s+)"?[0-9a-fA-F]+-modified"?',
+              '${1}0.0.0.1'
+            )
+            if ($new -ne $txt) {
+              Write-Host "Patched VERSION in $($_.FullName)"
+              Set-Content $_.FullName $new -NoNewline
+            }
+          }
+
           Get-ChildItem -Path $uiDir -Recurse -Include "*.cpp","*.h","*.rc" -ErrorAction SilentlyContinue | ForEach-Object {
             $txt = Get-Content $_.FullName -Raw
             $new = $txt -replace 'OBS Studio', 'Vesper 0.0.0.1'
@@ -160,11 +174,14 @@ jobs:
             $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
             $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
             cmd /c "`"$vcvars`" && cmake -S `"$src`" -B `"$buildDir`" -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_BROWSER=OFF -DENABLE_AJA=OFF -DENABLE_WEBRTC=OFF -DENABLE_VLC=OFF -DENABLE_SCRIPTING=OFF -DBUILD_TESTS=OFF"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           cmake --build $buildDir --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
           cmake --install $buildDir --config Release --prefix $stage
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $exe = Get-ChildItem -Path $stage -Recurse -Filter "obs64.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($exe) {
