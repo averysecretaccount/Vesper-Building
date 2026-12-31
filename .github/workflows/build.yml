@@ -77,7 +77,6 @@ jobs:
             Copy-Item $icon256 $_.FullName -Force
           }
 
-          # Keep project(obs-studio ...) intact for presets; update display strings & RC titles
           Get-ChildItem -Path $uiDir -Recurse -Include "*.cpp","*.h","*.rc" -ErrorAction SilentlyContinue | ForEach-Object {
             $txt = Get-Content $_.FullName -Raw
             $new = $txt -replace 'OBS Studio', 'Vesper 0.0.0.1'
@@ -134,14 +133,35 @@ jobs:
           $buildDir = Join-Path $env:GITHUB_WORKSPACE "build-vesper"
           $stage = Join-Path $env:GITHUB_WORKSPACE "vesper-stage"
 
-          # Print CMake configure errors clearly instead of hiding behind preset wrapper
-          cmake -S $src -B $buildDir -G "Visual Studio 17 2022" -A x64 `
-            -DENABLE_BROWSER=OFF `
-            -DENABLE_AJA=OFF `
-            -DENABLE_WEBRTC=OFF `
-            -DENABLE_VLC=OFF `
-            -DENABLE_SCRIPTING=OFF `
-            -DBUILD_TESTS=OFF
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $generator = $null
+          if (Test-Path $vswhere) {
+            $vsInstalls = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion
+            Write-Host "Detected Visual Studio versions: $($vsInstalls -join ', ')"
+            $topVer = ($vsInstalls | Select-Object -First 1)
+            if ($topVer -match '^18\.') {
+              $generator = "Visual Studio 18 2026"
+            } elseif ($topVer -match '^17\.') {
+              $generator = "Visual Studio 17 2022"
+            }
+          }
+
+          if ($generator) {
+            Write-Host "Using CMake generator: $generator"
+            cmake -S $src -B $buildDir -G $generator -A x64 `
+              -DENABLE_BROWSER=OFF `
+              -DENABLE_AJA=OFF `
+              -DENABLE_WEBRTC=OFF `
+              -DENABLE_VLC=OFF `
+              -DENABLE_SCRIPTING=OFF `
+              -DBUILD_TESTS=OFF
+          } else {
+            Write-Host "Falling back to Ninja with MSVC dev environment"
+            $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+            $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+            cmd /c "`"$vcvars`" && cmake -S `"$src`" -B `"$buildDir`" -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_BROWSER=OFF -DENABLE_AJA=OFF -DENABLE_WEBRTC=OFF -DENABLE_VLC=OFF -DENABLE_SCRIPTING=OFF -DBUILD_TESTS=OFF"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
           cmake --build $buildDir --config Release --parallel
           cmake --install $buildDir --config Release --prefix $stage
