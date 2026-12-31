@@ -58,6 +58,27 @@ jobs:
           $iconIco = Join-Path $env:GITHUB_WORKSPACE "vesper.ico"
           $icon256 = Join-Path $env:GITHUB_WORKSPACE "vesper-256.png"
 
+          # 1. Replace versionconfig.cmake so CMake never crashes on shallow clone git hash
+          $verCfg = Join-Path $src "cmake\common\versionconfig.cmake"
+          $fixedVerCfg = @'
+          set(OBS_VERSION "0.0.0")
+          set(OBS_VERSION_CANONICAL "0.0.0")
+          set(OBS_VERSION_MAJOR 0)
+          set(OBS_VERSION_MINOR 0)
+          set(OBS_VERSION_PATCH 0)
+          set(OBS_VERSION_TWEAK 1)
+          set(OBS_RELEASE_CANDIDATE 0)
+          set(OBS_BETA 0)
+          set(OBS_COMMIT "")
+          set(OBS_VERSION_STRING "0.0.0.1")
+          set(OBS_PRODUCT_NAME "Vesper 0.0.0.1")
+          set(OBS_COMPANY_NAME "ArhamStudios")
+          set(OBS_COMMENTS "Vesper 0.0.0.1")
+          '@
+          Set-Content $verCfg $fixedVerCfg -Encoding UTF8
+          Write-Host "Replaced $verCfg with clean Vesper 0.0.0.1 version config"
+
+          # 2. Detect OBS UI root (frontend vs UI)
           $uiDir = if (Test-Path (Join-Path $src "frontend")) {
             Join-Path $src "frontend"
           } elseif (Test-Path (Join-Path $src "UI")) {
@@ -67,6 +88,7 @@ jobs:
           }
           Write-Host "Using UI directory: $uiDir"
 
+          # 3. Generate .ico and 256px .png from root icon.png
           magick $iconPng -define icon:auto-resize=256,128,64,48,32,16 $iconIco
           magick $iconPng -resize 256x256 $icon256
 
@@ -77,26 +99,14 @@ jobs:
             Copy-Item $icon256 $_.FullName -Force
           }
 
-          # Sanitize any non-numeric VERSION values in CMake files (fixes e34d7ce-modified)
-          Get-ChildItem -Path $src -Recurse -Filter "CMakeLists.txt" -ErrorAction SilentlyContinue | ForEach-Object {
-            $txt = Get-Content $_.FullName -Raw
-            $new = [regex]::Replace(
-              $txt,
-              '(VERSION\s+)"?[0-9a-fA-F]+-modified"?',
-              '${1}0.0.0.1'
-            )
-            if ($new -ne $txt) {
-              Write-Host "Patched VERSION in $($_.FullName)"
-              Set-Content $_.FullName $new -NoNewline
-            }
-          }
-
+          # 4. Update display strings to Vesper 0.0.0.1
           Get-ChildItem -Path $uiDir -Recurse -Include "*.cpp","*.h","*.rc" -ErrorAction SilentlyContinue | ForEach-Object {
             $txt = Get-Content $_.FullName -Raw
             $new = $txt -replace 'OBS Studio', 'Vesper 0.0.0.1'
             if ($new -ne $txt) { Set-Content $_.FullName $new -NoNewline }
           }
 
+          # 5. Remove all bundled themes and keep ONLY Vesper
           $themesDir = if (Test-Path (Join-Path $uiDir "data\themes")) {
             Join-Path $uiDir "data\themes"
           } else {
